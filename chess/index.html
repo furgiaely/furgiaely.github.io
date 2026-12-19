@@ -62,7 +62,7 @@
 
             /* ---- Status ---- */
             --success: #059669;
-            --danger: #dc2626;NAG
+            --danger: #dc2626;
         }
 
         html {
@@ -530,6 +530,25 @@
             padding: 0 4px;
         }
 
+        /* ---------- External open button ---------- */
+        .btn-external {
+            padding: 8px 16px;
+            background: var(--primary-soft);
+            color: var(--primary-dark);
+            border: 1.5px solid var(--primary);
+            border-radius: 20px;
+            font-size: 0.82rem;
+            font-weight: 600;
+            cursor: pointer;
+            height: auto;
+            transition: background 0.2s;
+            white-space: nowrap;
+        }
+
+        .btn-external:hover {
+            background: #e0e7ff;
+        }
+
         .frame-wrapper {
             background: var(--card);
             border-radius: 0 0 10px 10px;
@@ -561,6 +580,37 @@
             font-size: 1rem;
             text-align: center;
             padding: 20px;
+        }
+
+        /* ---------- Frame fallback notice ---------- */
+        .frame-fallback-notice {
+            position: absolute;
+            inset: 0;
+            display: none;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            gap: 14px;
+            text-align: center;
+            padding: 24px;
+            background: rgba(255, 255, 255, 0.97);
+            z-index: 5;
+            color: var(--text-muted);
+            font-size: 0.95rem;
+        }
+
+        .frame-fallback-notice.visible {
+            display: flex;
+        }
+
+        .frame-fallback-notice strong {
+            color: var(--text);
+            font-size: 1rem;
+        }
+
+        .frame-fallback-notice .btn-primary {
+            height: 44px;
+            padding: 10px 24px;
         }
 
         .status {
@@ -931,6 +981,12 @@
                 font-size: 0.85rem;
             }
 
+            .btn-external {
+                width: 100%;
+                text-align: center;
+                min-height: 44px;
+            }
+
             .frame-wrapper {
                 min-height: auto;
             }
@@ -1182,12 +1238,23 @@
                         aria-label="Zoom in"
                     >+</button>
                 </div>
+                <button
+                    id="openExternalBtn"
+                    class="btn-external hidden"
+                    onclick="openCurrentInNewWindow()"
+                    title="Open the current page in a new browser window"
+                >↗ Open in new window</button>
             </div>
         </div>
 
         <div class="frame-wrapper" id="frameWrapper">
             <div class="placeholder" id="placeholder">
                 Select an SGP tournament or enter a tournament ID, then click "Load".
+            </div>
+            <div class="frame-fallback-notice" id="frameFallbackNotice">
+                <strong>This page can't be displayed here</strong>
+                <span>The site blocks embedding in a frame. Open it directly in a new window instead.</span>
+                <button class="btn-primary" onclick="openCurrentInNewWindow()">↗ Open in new window</button>
             </div>
             <div class="iframe-scaler" id="iframeScaler" style="display: none;">
                 <iframe
@@ -1266,6 +1333,8 @@
         const zoomLevelEl = document.getElementById('zoomLevel');
         const zoomInBtn = document.getElementById('zoomInBtn');
         const zoomOutBtn = document.getElementById('zoomOutBtn');
+        const openExternalBtn = document.getElementById('openExternalBtn');
+        const frameFallbackNotice = document.getElementById('frameFallbackNotice');
 
         const fidePanel = document.getElementById('fidePanel');
         const fideSearchInput = document.getElementById('fideSearchInput');
@@ -1290,6 +1359,10 @@
 
         let lastMatches = [];
         let lastMatchQuery = '';
+
+        /* ---------------- Fallback state ---------------- */
+        let currentIframeUrl = '';
+        let frameLoadTimer = null;
 
         /* ---------------- Zoom state ---------------- */
         const ZOOM_MIN = 0.8;
@@ -1406,6 +1479,75 @@
             zoomLevelEl.textContent = Math.round(zoom * 100) + '%';
             zoomInBtn.disabled = zoom >= ZOOM_MAX;
             zoomOutBtn.disabled = zoom <= ZOOM_MIN;
+        }
+
+        /* ---------------- Fallback: external open + blocked-frame detection ---------------- */
+        function updateExternalButton(url) {
+            currentIframeUrl = url || '';
+            if (currentIframeUrl) {
+                openExternalBtn.classList.remove('hidden');
+            } else {
+                openExternalBtn.classList.add('hidden');
+            }
+        }
+
+        function openCurrentInNewWindow() {
+            if (!currentIframeUrl) return;
+            window.open(currentIframeUrl, '_blank', 'noopener,noreferrer');
+        }
+
+        function hideFallbackNotice() {
+            frameFallbackNotice.classList.remove('visible');
+        }
+
+        function showFallbackNotice() {
+            frameFallbackNotice.classList.add('visible');
+        }
+
+        /*
+         * Loads a URL into the iframe and arms a fallback check.
+         * If the frame appears blocked (X-Frame-Options / CSP) or blank
+         * after a short delay, the fallback notice is shown.
+         */
+        function loadIframeUrl(url) {
+            hideFallbackNotice();
+            updateExternalButton(url);
+
+            if (frameLoadTimer) {
+                clearTimeout(frameLoadTimer);
+                frameLoadTimer = null;
+            }
+
+            frame.src = url;
+            applyZoom();
+
+            frame.onload = function () {
+                applyZoom();
+            };
+
+            frameLoadTimer = setTimeout(function () {
+                frameLoadTimer = null;
+                let blocked = false;
+
+                try {
+                    const doc = frame.contentWindow && frame.contentWindow.document;
+                    if (!doc) {
+                        blocked = true;
+                    } else {
+                        const body = doc.body;
+                        if (!body || body.innerHTML.trim() === '') {
+                            blocked = true;
+                        }
+                    }
+                } catch (e) {
+                    /* Cross-origin access threw — cannot verify, assume blocked */
+                    blocked = true;
+                }
+
+                if (blocked) {
+                    showFallbackNotice();
+                }
+            }, 2500);
         }
 
         /* ---------------- Label & type resolution ---------------- */
@@ -1709,6 +1851,8 @@
                 placeholder.style.display = 'none';
                 iframeScaler.style.display = 'none';
                 fidePanel.classList.add('visible');
+                hideFallbackNotice();
+                updateExternalButton('');
                 statusEl.textContent = '';
                 statusEl.className = 'status';
                 if (!fideResult.classList.contains('visible') && !fideMultiResult.classList.contains('visible')) {
@@ -1749,15 +1893,10 @@
             placeholder.style.display = 'none';
             fidePanel.classList.remove('visible');
             iframeScaler.style.display = 'block';
-            frame.src = SGP_EVENTS_URL;
+            loadIframeUrl(SGP_EVENTS_URL);
 
-            applyZoom();
-
-            frame.onload = function () {
-                statusEl.textContent = 'Loaded SGP tournament list.';
-                statusEl.className = 'status success';
-                applyZoom();
-            };
+            statusEl.textContent = 'Loaded SGP tournament list.';
+            statusEl.className = 'status success';
         }
 
         function loadSearchPage() {
@@ -1767,15 +1906,10 @@
             placeholder.style.display = 'none';
             fidePanel.classList.remove('visible');
             iframeScaler.style.display = 'block';
-            frame.src = PLAYER_SEARCH_URL;
+            loadIframeUrl(PLAYER_SEARCH_URL);
 
-            applyZoom();
-
-            frame.onload = function () {
-                statusEl.textContent = 'Loaded player search.';
-                statusEl.className = 'status success';
-                applyZoom();
-            };
+            statusEl.textContent = 'Loaded player search.';
+            statusEl.className = 'status success';
         }
 
         /* ---------------- Main loader ---------------- */
@@ -1820,15 +1954,10 @@
             placeholder.style.display = 'none';
             fidePanel.classList.remove('visible');
             iframeScaler.style.display = 'block';
-            frame.src = url;
+            loadIframeUrl(url);
 
-            applyZoom();
-
-            frame.onload = function () {
-                statusEl.textContent = `Loaded ${label} for tournament ${tnr}.`;
-                statusEl.className = 'status success';
-                applyZoom();
-            };
+            statusEl.textContent = `Loaded ${label} for tournament ${tnr}.`;
+            statusEl.className = 'status success';
 
             addToRecent(tnr);
             updateSaveButton();
